@@ -1,0 +1,121 @@
+//codigo base 
+
+
+async function enviarScript(scriptText, delayMs = 250) {
+	const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	const lines = scriptText
+		.split(/[\r\n]+/)
+		.map((line) => line.trim())
+		.filter((line) => line);
+
+	const main = document.querySelector("#main");
+	if (!main) throw new Error("No hay una conversación abierta");
+
+	const textarea =
+		main.querySelector('footer div[contenteditable="true"][role="textbox"]') ||
+		main.querySelector('footer div[contenteditable="true"]') ||
+		main.querySelector('div[contenteditable="true"]');
+
+	if (!textarea) throw new Error("No se encontró la caja de texto");
+
+	window.detenerScript = false;
+	let enviados = 0;
+
+	for (let i = 0; i < lines.length; i++) {
+		if (window.detenerScript) {
+			console.warn(`Envío detenido manualmente (${enviados}/${lines.length})`);
+			break;
+		}
+
+		const line = lines[i];
+		textarea.focus();
+
+		// Limpiar si quedó texto residual de una línea anterior
+		if (textarea.textContent.trim().length > 0) {
+			document.execCommand("selectAll", false, null);
+			document.execCommand("delete", false, null);
+		}
+
+		// Colocar el cursor dentro del editor Lexical (necesario al ejecutar desde la consola)
+		const target = textarea.querySelector("p") || textarea;
+		const selection = window.getSelection();
+		const range = document.createRange();
+		range.selectNodeContents(target);
+		range.collapse(false);
+		selection.removeAllRanges();
+		selection.addRange(range);
+
+		// Insertar texto (con respaldo por evento de pegado si execCommand falla)
+		document.execCommand("insertText", false, line);
+		if (!textarea.textContent.trim()) {
+			const dt = new DataTransfer();
+			dt.setData("text/plain", line);
+			textarea.dispatchEvent(
+				new ClipboardEvent("paste", {
+					clipboardData: dt,
+					bubbles: true,
+					cancelable: true,
+				})
+			);
+		}
+
+		// Esperar a que WhatsApp active el botón de enviar (hasta ~1s)
+		let botonEnviar = null;
+		for (let intento = 0; intento < 25; intento++) {
+			await esperar(40);
+			const icono =
+				main.querySelector('footer span[data-icon="wds-ic-send-filled"]') ||
+				main.querySelector('footer span[data-icon="send-filled"]') ||
+				main.querySelector('footer span[data-icon="send"]') ||
+				main.querySelector('footer [data-testid="send"]');
+
+			botonEnviar =
+				(icono && (icono.closest("button") || icono.closest('[role="button"]') || icono)) ||
+				main.querySelector('footer button[aria-label="Enviar"]') ||
+				main.querySelector('footer button[aria-label="Send"]');
+
+			if (botonEnviar) break;
+		}
+
+		if (botonEnviar) {
+			botonEnviar.click();
+		} else {
+			// Respaldo: simular tecla Enter si cambia el ícono del botón
+			textarea.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "Enter",
+					code: "Enter",
+					keyCode: 13,
+					which: 13,
+					bubbles: true,
+					cancelable: true,
+				})
+			);
+		}
+
+		// Confirmar que la caja se vació antes de pasar a la siguiente línea
+		for (let esperaVacio = 0; esperaVacio < 15; esperaVacio++) {
+			if (!textarea.textContent.trim()) break;
+			await esperar(40);
+		}
+
+		enviados++;
+		console.log(`[${enviados}/${lines.length}] ${line}`);
+
+		if (i < lines.length - 1) {
+			await esperar(delayMs);
+		}
+	}
+
+	return enviados;
+}
+
+enviarScript(`
+
+texto
+texto
+texto
+texto
+
+`).then((e) => console.log(`Código finalizado, ${e} mensajes enviados`)).catch(console.error);
